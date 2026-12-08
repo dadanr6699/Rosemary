@@ -61,13 +61,20 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
+          # branch "legacy" = dukungan kernel lama (ada guard KERNEL_VERSION utk 4.19)
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
           DEFCONFIG=arch/arm64/configs/rosemary_defconfig
           ensure() { grep -q "^$1" "$DEFCONFIG" || echo "$1" >> "$DEFCONFIG"; }
           ensure "CONFIG_KPROBES=y"
           ensure "CONFIG_KPROBE_EVENTS=y"
           ensure "CONFIG_KSU=y"
           echo "--- konfigurasi KSU:"; grep -n 'KSU' "$DEFCONFIG" | head -20
+
+      - name: Guard API kernel 4.19 (fallback)
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/guard419.py kernel
+          grep -n "KERNEL_VERSION(4, 20, 0)" kernel/drivers/kernelsu/infra/file_wrapper.c | head -3 || true
 
       - name: Build kernel
         run: |

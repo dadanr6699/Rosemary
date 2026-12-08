@@ -82,6 +82,14 @@ jobs:
           ensure "CONFIG_KSU=y"
           echo "--- konfigurasi KSU:"; grep -n 'KSU' "$DEFCONFIG" | head -20
 
+      - name: Paksa CONFIG_MODVERSIONS=n (Kconfig)
+        run: |
+          set -euo pipefail
+          cd kernel
+          # hilangkan prompt-nya supaya tidak bisa diaktifkan ulang oleh syncconfig
+          perl -0pi -e 's/config MODVERSIONS\n\tbool "Module versioning support"/config MODVERSIONS\n\tdef_bool n/' init/Kconfig
+          grep -A2 '^config MODVERSIONS' init/Kconfig | head -4
+
       - name: Guard API kernel 4.19 (fallback)
         run: |
           set -euo pipefail
@@ -124,6 +132,8 @@ jobs:
           ls -l out/arch/arm64/boot/ | head -20
           echo '--- kernel release:'
           cat out/include/config/kernel.release
+          echo '--- MODVERSIONS di .config final:'
+          grep -E 'CONFIG_MODVERSIONS' out/.config || echo '(tidak ada baris)'
           test "$(cat out/include/config/kernel.release)" = '4.19.325-cip136-st20-gea08023dc91c' \
             || { echo 'FATAL: versi kernel tidak sama dengan ROM'; exit 1; }
 

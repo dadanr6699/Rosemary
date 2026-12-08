@@ -88,16 +88,17 @@ jobs:
           python3 .github/scripts/guard419.py kernel
           grep -n "KERNEL_VERSION(4, 20, 0)" kernel/drivers/kernelsu/infra/file_wrapper.c | head -3 || true
 
-      - name: Commit integrasi KSU (tanpa suffix -dirty)
+      - name: Siapkan versi kernel = vermagic ROM
         run: |
           set -euo pipefail
           cd kernel
           git add -A
           git -c user.email=ci@local -c user.name=ci commit -m 'integrate KernelSU-Next' || true
-          git status --porcelain | head -5
-          # paksa string versi identik dengan kernel ROM (vermagic)
-          sed -i 's|^KERNELRELEASE = .*|KERNELRELEASE = 4.19.325-cip136-st20-gea08023dc91c|' Makefile
-          grep -n '^KERNELRELEASE' Makefile
+          # netralkan sumber suffix versi supaya bisa dipaksa via CONFIG_LOCALVERSION
+          : > localversion-cip
+          : > localversion-st
+          rm -rf .git
+          echo 'localversion-* dikosongkan, .git dihapus'
 
       - name: Build kernel
         run: |
@@ -109,8 +110,12 @@ jobs:
           export CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-
           make O=out rosemary_defconfig
           # vermagic harus identik dengan kernel ROM agar modul vendor mau dimuat
-          # MODVERSIONS=n -> kernel mengabaikan CRC modul vendor (hindari gagal load)
+          # vermagic harus identik dengan kernel ROM
+          scripts/config --file out/.config -d LOCALVERSION_AUTO
+          scripts/config --file out/.config --set-str LOCALVERSION '-cip136-st20-gea08023dc91c'
+          # MODVERSIONS=n -> kernel mengabaikan CRC modul vendor
           scripts/config --file out/.config -d MODVERSIONS
+          grep -E 'CONFIG_LOCALVERSION|MODVERSIONS' out/.config
           grep -E 'CONFIG_LOCALVERSION' out/.config
           make O=out -j"$(nproc)"
           # image tambahan yang dipakai rosemary

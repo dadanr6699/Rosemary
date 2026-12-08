@@ -15,6 +15,10 @@ on:
         description: 'Branch kernel LineageOS'
         required: false
         default: 'lineage-24.0'
+      kernel_commit:
+        description: 'Commit kernel LineageOS (kosongkan = HEAD branch)'
+        required: false
+        default: 'gea08023dc91c'
       android_version:
         description: 'Versi Android untuk anykernel supported.versions'
         required: false
@@ -35,8 +39,16 @@ jobs:
           git init kernel
           cd kernel
           git remote add origin https://github.com/LineageOS/android_kernel_xiaomi_mt6785
-          git fetch --depth=1 origin "$BRANCH"
-          git checkout -b "$BRANCH" FETCH_HEAD
+          COMMIT="${{ github.event.inputs.kernel_commit }}"
+          if [ -n "$COMMIT" ]; then
+            git fetch --depth=50 origin "$BRANCH"
+            git checkout -b "$BRANCH" FETCH_HEAD
+            git checkout "$COMMIT" || { git fetch origin "$COMMIT"; git checkout "$COMMIT"; }
+            echo "kernel commit: $(git rev-parse --short HEAD)"
+          else
+            git fetch --depth=1 origin "$BRANCH"
+            git checkout -b "$BRANCH" FETCH_HEAD
+          fi
           echo "KERNEL_BRANCH=$BRANCH" >> "$GITHUB_ENV"
 
       - name: Cache ccache
@@ -76,6 +88,15 @@ jobs:
           python3 .github/scripts/guard419.py kernel
           grep -n "KERNEL_VERSION(4, 20, 0)" kernel/drivers/kernelsu/infra/file_wrapper.c | head -3 || true
 
+      - name: Commit integrasi KSU (hindari suffix -dirty pada vermagic)
+        run: |
+          set -euo pipefail
+          cd kernel
+          git add -A
+          git -c user.email=ci@local -c user.name=ci commit -m 'integrate KernelSU-Next' || true
+          git status --porcelain | head -5
+          echo 'tree bersih -> tanpa -dirty'
+
       - name: Build kernel
         run: |
           set -euo pipefail
@@ -114,7 +135,7 @@ jobs:
           supported.versions=REPLACE_VERSIONS
           supported.patchlevels=
           '; }
-          block=/dev/block/bootdevice/by-name/boot;
+          block=boot;
           is_slot_device=1;
           ramdisk_compression=auto;
           patch_vbmeta_flag=auto;

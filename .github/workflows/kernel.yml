@@ -48,15 +48,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison flex build-essential ccache curl wget git \
-            libssl-dev libncurses5-dev python3 zip unzip rsync xz-utils
+            libssl-dev libncurses5-dev python3 zip unzip rsync xz-utils \
+            clang lld llvm libelf-dev
 
-      - name: Unduh Clang 18 (AOSP prebuilt)
+      - name: Cek toolchain clang (bawaan Ubuntu 24.04 = clang 18)
         run: |
-          mkdir -p toolchain
-          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r522817/bin.tar.gz -O toolchain/clang.tar.gz
-          tar -xf toolchain/clang.tar.gz -C toolchain
-          rm -f toolchain/clang.tar.gz
-          echo "$PWD/toolchain/bin" >> "$GITHUB_PATH"
+          clang --version | head -2
+          ld.lld --version | head -1
+          which clang ld.lld llvm-ar llvm-strip
 
       - name: Integrasi KernelSU-Next (kprobe)
         run: |

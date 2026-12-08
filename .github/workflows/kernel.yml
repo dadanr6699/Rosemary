@@ -1,0 +1,145 @@
+name: Rosemary Kernel (LineageOS 24.0 + KernelSU-Next)
+
+# Build kernel rosemary (Redmi Note 10S / MT6785) dari sumber resmi LineageOS
+# dengan KernelSU-Next terintegrasi (kprobe). Semua kompilasi di GitHub Actions.
+#
+# Cara pakai:
+#   1. Fork/upload file ini ke repo Anda: .github/workflows/kernel.yml
+#   2. Tab Actions -> "Rosemary Kernel (LineageOS 24.0 + KernelSU-Next)" -> Run workflow
+#   3. Unduh artifact: rosemary-lineage24-kernelsunext-<sha>
+#   4. Flash di device (fastboot atau recovery), lalu pasang manager APK KSU-Next
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: 'Branch kernel LineageOS'
+        required: false
+        default: 'lineage-24.0'
+      android_version:
+        description: 'Versi Android untuk anykernel supported.versions'
+        required: false
+        default: '17'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (repo workflow ini)
+        uses: actions/checkout@v4
+
+      - name: Clone kernel LineageOS (${{ github.event.inputs.kernel_branch }})
+        run: |
+          set -euo pipefail
+          BRANCH="${{ github.event.inputs.kernel_branch || 'lineage-24.0' }}"
+          rm -rf kernel
+          git init kernel
+          cd kernel
+          git remote add origin https://github.com/LineageOS/android_kernel_xiaomi_mt6785
+          git fetch --depth=1 origin "$BRANCH"
+          git checkout -b "$BRANCH" FETCH_HEAD
+          echo "KERNEL_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+
+      - name: Cache ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: rosemary-${{ github.run_id }}
+
+      - name: Install paket build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex build-essential ccache curl wget git \
+            libssl-dev libncurses5-dev python3 zip unzip rsync xz-utils
+
+      - name: Unduh Clang 18 (AOSP prebuilt)
+        run: |
+          mkdir -p toolchain
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r522817/bin.tar.gz -O toolchain/clang.tar.gz
+          tar -xf toolchain/clang.tar.gz -C toolchain
+          rm -f toolchain/clang.tar.gz
+          echo "$PWD/toolchain/bin" >> "$GITHUB_PATH"
+
+      - name: Integrasi KernelSU-Next (kprobe)
+        run: |
+          set -euo pipefail
+          cd kernel
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
+          DEFCONFIG=arch/arm64/configs/rosemary_defconfig
+          ensure() { grep -q "^$1" "$DEFCONFIG" || echo "$1" >> "$DEFCONFIG"; }
+          ensure "CONFIG_KPROBES=y"
+          ensure "CONFIG_KPROBE_EVENTS=y"
+          ensure "CONFIG_KSU=y"
+          echo "--- konfigurasi KSU:"; grep -n 'KSU' "$DEFCONFIG" | head -20
+
+      - name: Build kernel
+        run: |
+          set -euo pipefail
+          cd kernel
+          mkdir -p out
+          export ARCH=arm64 SUBARCH=arm64
+          export CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1
+          export CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-
+          make O=out rosemary_defconfig
+          make O=out -j"$(nproc)"
+          # image tambahan yang dipakai rosemary
+          make O=out vendor_bootimage || true
+          make O=out dtbo.img || true
+          ls -l out/arch/arm64/boot/ | head -20
+
+      - name: Paketkan AnyKernel3 + image mentah
+        run: |
+          set -euo pipefail
+          ANDROID_VER="${{ github.event.inputs.android_version || '17' }}"
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
+          cd AnyKernel3
+          rm -f Image* zImage* *.img *.gz
+          cp ../kernel/out/arch/arm64/boot/Image.gz-dtb .
+          [ -f ../kernel/out/arch/arm64/boot/dtbo.img ] && cp ../kernel/out/arch/arm64/boot/dtbo.img .
+          [ -f ../kernel/out/arch/arm64/boot/vendor_boot.img ] && cp ../kernel/out/arch/arm64/boot/vendor_boot.img .
+          cat > anykernel.sh <<'EOF'
+          properties() { '
+          kernel.string=Rosemary Kernel + KernelSU-Next (LineageOS)
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=rosemary
+          device.name2=secret
+          supported.versions=REPLACE_VERSIONS
+          supported.patchlevels=
+          '; }
+          block=/dev/block/bootdevice/by-name/boot;
+          is_slot_device=1;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+
+          ## AnyKernel methods (DO NOT CHANGE)
+          . tools/ak3-core.sh;
+
+          write_boot
+          EOF
+          sed -i "s/REPLACE_VERSIONS/${ANDROID_VER}/" anykernel.sh
+          # penting: isi zip harus di root, bukan di folder AnyKernel3/
+          zip -r9 "../rosemary-lineage-${ANDROID_VER}-kernelsunext-AnyKernel3.zip" . -x '.git/*'
+          cd ..
+          unzip -l "rosemary-lineage-${ANDROID_VER}-kernelsunext-AnyKernel3.zip" | head -12
+          mkdir -p out-artifacts
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb out-artifacts/ || true
+          cp kernel/out/arch/arm64/boot/dtbo.img out-artifacts/ 2>/dev/null || true
+          cp kernel/out/arch/arm64/boot/vendor_boot.img out-artifacts/ 2>/dev/null || true
+          cp kernel/out/arch/arm64/boot/boot.img out-artifacts/ 2>/dev/null || true
+          ls -l
+
+      - name: Upload artifact (zip flashable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosemary-kernelsunext-anykernel3
+          path: rosemary-lineage-*-kernelsunext-AnyKernel3.zip
+          if-no-files-found: error
+
+      - name: Upload artifact (image mentah)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosemary-kernelsunext-images
+          path: out-artifacts/*
+          if-no-files-found: warn

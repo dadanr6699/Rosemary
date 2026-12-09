@@ -19,6 +19,10 @@ on:
         description: 'Commit kernel LineageOS (kosongkan = HEAD branch)'
         required: false
         default: ''
+      cfi:
+        description: 'CFI_CLANG (yes = paritas ROM, no = matikan)'
+        required: false
+        default: 'yes'
       android_version:
         description: 'Versi Android untuk anykernel supported.versions'
         required: false
@@ -63,11 +67,16 @@ jobs:
             libssl-dev libncurses5-dev python3 zip unzip rsync xz-utils \
             clang lld llvm libelf-dev
 
-      - name: Cek toolchain clang (bawaan Ubuntu 24.04 = clang 18)
+      - name: Unduh clang r416183b (prebuilt LineageOS)
         run: |
-          clang --version | head -2
-          ld.lld --version | head -1
-          which clang ld.lld llvm-ar llvm-strip
+          set -euo pipefail
+          mkdir -p tc && cd tc
+          curl -sL -o clang.tar.gz https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b/archive/refs/heads/lineage-20.0.tar.gz
+          tar -xzf clang.tar.gz --strip-components=1
+          rm -f clang.tar.gz
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+          ./bin/clang --version | head -2
+          ./bin/ld.lld --version | head -1
 
       - name: Integrasi KernelSU-Next (kprobe)
         run: |
@@ -121,9 +130,13 @@ jobs:
           # vermagic harus identik dengan kernel ROM
           scripts/config --file out/.config -d LOCALVERSION_AUTO
           scripts/config --file out/.config --set-str LOCALVERSION '-cip136-st20-gea08023dc91c'
-          # CFI/SHADOW_CALL_STACK dimatikan: berinteraksi buruk dengan hook KSU di kernel ini
-          scripts/config --file out/.config -d CFI_CLANG
-          scripts/config --file out/.config -d SHADOW_CALL_STACK
+          if [ "${{ github.event.inputs.cfi }}" = 'no' ]; then
+            echo 'CFI dimatikan untuk varian ini'
+            scripts/config --file out/.config -d CFI_CLANG
+            scripts/config --file out/.config -d SHADOW_CALL_STACK
+          else
+            echo 'CFI/SHADOW_CALL_STACK dibiarkan (paritas ROM)'
+          fi
           # aktifkan pstore/ramoops supaya log kernel yang gagal bisa dibaca setelahnya
           scripts/config --file out/.config -e PSTORE
           scripts/config --file out/.config -e PSTORE_RAM
@@ -179,9 +192,9 @@ jobs:
           EOF
           sed -i "s/REPLACE_VERSIONS/${ANDROID_VER}/" anykernel.sh
           # penting: isi zip harus di root, bukan di folder AnyKernel3/
-          zip -r9 "../rosemary-lineage-${ANDROID_VER}-kernelsunext-AnyKernel3.zip" . -x '.git/*'
+          zip -r9 "../rosemary-lineage-${ANDROID_VER}-kernelsunext-${{ github.event.inputs.cfi == 'no' && 'nocfi' || 'cfi' }}-AnyKernel3.zip" . -x '.git/*'
           cd ..
-          unzip -l "rosemary-lineage-${ANDROID_VER}-kernelsunext-AnyKernel3.zip" | head -12
+          unzip -l "rosemary-lineage-${ANDROID_VER}-kernelsunext-${{ github.event.inputs.cfi == 'no' && 'nocfi' || 'cfi' }}-AnyKernel3.zip" | head -12
           mkdir -p out-artifacts
           cp kernel/out/arch/arm64/boot/Image.gz-dtb out-artifacts/ || true
           cp kernel/out/arch/arm64/boot/dtbo.img out-artifacts/ 2>/dev/null || true

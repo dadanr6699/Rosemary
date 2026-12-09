@@ -206,7 +206,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rosemary-kernelsunext-anykernel3
-          path: rosemary-lineage-*-kernelsunext-AnyKernel3.zip
+          path: rosemary-*-kernelsunext-*.zip
           if-no-files-found: error
 
       - name: Upload artifact (image mentah)

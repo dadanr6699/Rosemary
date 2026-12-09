@@ -121,7 +121,14 @@ jobs:
           # vermagic harus identik dengan kernel ROM
           scripts/config --file out/.config -d LOCALVERSION_AUTO
           scripts/config --file out/.config --set-str LOCALVERSION '-cip136-st20-gea08023dc91c'
-          # MODVERSIONS=n -> kernel mengabaikan CRC modul vendor
+          # CFI/SHADOW_CALL_STACK dimatikan: berinteraksi buruk dengan hook KSU di kernel ini
+          scripts/config --file out/.config -d CFI_CLANG
+          scripts/config --file out/.config -d SHADOW_CALL_STACK
+          # aktifkan pstore/ramoops supaya log kernel yang gagal bisa dibaca setelahnya
+          scripts/config --file out/.config -e PSTORE
+          scripts/config --file out/.config -e PSTORE_RAM
+          scripts/config --file out/.config -e PSTORE_CONSOLE
+          scripts/config --file out/.config -e PSTORE_PMSG
           scripts/config --file out/.config -d MODVERSIONS
           grep -E 'CONFIG_LOCALVERSION|MODVERSIONS' out/.config
           grep -E 'CONFIG_LOCALVERSION' out/.config
